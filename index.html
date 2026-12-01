@@ -58,6 +58,8 @@
   .chain i.full { background: var(--navy); border-color: var(--navy); }
   .chain i.partial { background: linear-gradient(to top, var(--navy) 45%, transparent 45%); border-color: var(--navy); }
   .chain i.today { border-width: 3px; border-color: var(--navy); }
+  .chain i.rest { border-style: dashed; background: repeating-linear-gradient(45deg, rgba(20, 40, 75, .14) 0 3px, transparent 3px 8px); }
+  .hero.done .chain i.rest { border-color: var(--navy-2); background: repeating-linear-gradient(45deg, rgba(255, 255, 255, .15) 0 3px, transparent 3px 8px); }
   .chain span { font-size: 12px; color: rgba(20, 40, 75, .7); display: block; margin-top: 4px; }
   .streak-line { display: flex; justify-content: space-between; margin-top: 12px; font-size: 14px; font-weight: 600; }
 
@@ -117,6 +119,7 @@
   .day { aspect-ratio: 1; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-family: var(--num); font-weight: 600; font-size: 20px; background: var(--bg); color: var(--sub); }
   .day.full { background: var(--navy); color: var(--yellow); font-weight: 800; }
   .day.partial { background: var(--yellow-soft); color: var(--navy); }
+  .day.rest { background: var(--white); border: 2px dashed var(--line); }
   .day.today { box-shadow: inset 0 0 0 2px var(--navy); }
   .legend { display: flex; gap: 16px; font-size: 12px; color: var(--sub); margin-top: 12px; }
   .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
@@ -195,7 +198,12 @@
         <button id="next" aria-label="다음 달">›</button>
       </div>
       <div class="grid" id="cal"></div>
-      <div class="legend"><span><i style="background:var(--navy)"></i>모두 완료</span><span><i style="background:var(--yellow-soft)"></i>일부만</span><span><i style="background:var(--bg)"></i>안 함</span></div>
+      <div class="legend"><span><i style="background:var(--navy)"></i>모두 완료</span><span><i style="background:var(--yellow-soft)"></i>일부만</span><span><i style="background:var(--bg)"></i>안 함</span><span><i style="border:2px dashed var(--line)"></i>쉬는 날</span></div>
+    </div>
+    <div class="block">
+      <h2>운동 계획</h2>
+      <p class="note" id="plan-text"></p>
+      <button class="btn line" id="plan-reset">오늘을 운동 1일차로 다시 맞추기</button>
     </div>
   </div>
 </section>
@@ -229,7 +237,7 @@
       <button class="btn line" id="import-btn">백업 파일 불러오기</button>
       <input type="file" id="import" accept=".json,application/json" class="hidden">
     </div>
-    <p class="tip">버전 8 (2026-11-25). 운동과 건강 안내는 일반적인 내용이며 의학적 조언이 아닙니다. 관절이나 허리가 아프면 쉬고, 계속되면 전문가와 상담하세요.</p>
+    <p class="tip">버전 9 (2026-12-01). 운동과 건강 안내는 일반적인 내용이며 의학적 조언이 아닙니다. 관절이나 허리가 아프면 쉬고, 계속되면 전문가와 상담하세요.</p>
   </div>
 </section>
 
@@ -250,7 +258,7 @@
   </div>
 </div>
 
-<script src="core.js?v=8"></script>
+<script src="core.js?v=9"></script>
 <script>
 const KEY = 'undong-v1';
 let state = load();
@@ -283,7 +291,20 @@ const FIG = {
     <path d="M91 35 L20 56 L14 64"/><path d="M89 36 L89 64"/>`),
   situp: fig('윗몸일으키기 올라온 자세', `<circle cx="38" cy="30" r="5.5" fill="currentColor" stroke="none"/>
     <path d="M43 37 L60 62"/><path d="M60 62 L78 42 L92 64"/><path d="M45 42 L56 46"/>`),
+  kneedrive: fig('플랭크에서 한쪽 무릎을 가슴으로 당긴 자세', `<circle cx="99" cy="30" r="5.5" fill="currentColor" stroke="none"/>
+    <path d="M91 35 L56 45 L14 64"/><path d="M89 36 L89 64"/><path d="M56 45 L74 54 L60 63"/>`),
+  twist: fig('팔꿈치 플랭크에서 골반을 옆으로 트는 자세', `<circle cx="100" cy="40" r="5.5" fill="currentColor" stroke="none"/>
+    <path d="M92 45 L14 64"/><path d="M88 46 L88 63 L106 63"/>
+    <path d="M44 38 A 12 8 0 0 1 64 36" stroke-width="2.5"/><path d="M60 31 L64 36 L58 39" stroke-width="2.5"/>`),
 };
+
+// 내일 / 모레 / 12월 5일 토요일
+function dayLabel(k) {
+  if (k === addDays(todayKey, 1)) return '내일';
+  if (k === addDays(todayKey, 2)) return '모레';
+  const [y, m, d] = k.split('-').map(Number);
+  return `${m}월 ${d}일 ${'일월화수목금토'[new Date(y, m - 1, d).getDay()]}요일`;
+}
 
 // ---------- 오늘 ----------
 function renderToday(celebrate) {
@@ -291,15 +312,17 @@ function renderToday(celebrate) {
   const d = new Date();
   const rec = state.days[todayKey] || {};
   const status = dayStatus(state, todayKey);
+  const exs = activeExercises(todayKey);
 
   let goal = 0, done = 0;
-  EXERCISES.forEach(ex => {
+  exs.forEach(ex => {
     const t = targetFor(state, ex.id, todayKey);
     goal += t * SETS;
     (rec[ex.id] || []).forEach(r => { done += Math.min(r, t); });
   });
   const left = Math.max(0, goal - done);
-  const tomorrow = Math.min(...EXERCISES.map(ex => targetFor(state, ex.id, todayKey) + 1));
+  const nextWork = nextWorkDay(state, todayKey);
+  const nextText = nextWork === addDays(todayKey, 1) ? '내일도 운동하는 날입니다.' : `내일은 쉬는 날, 다음 운동은 ${dayLabel(nextWork)}입니다.`;
 
   $('today-label').textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 ${'일월화수목금토'[d.getDay()]}요일`;
   const hero = $('hero');
@@ -307,7 +330,11 @@ function renderToday(celebrate) {
   if (status === 'full') {
     $('left-num').textContent = done;
     $('left-unit').textContent = '개 완료';
-    $('hero-sub').textContent = `오늘 목표를 다 채웠습니다. 내일은 세트당 ${tomorrow}개부터입니다.`;
+    $('hero-sub').textContent = `오늘 목표를 다 채웠습니다. ${nextText}`;
+  } else if (status === 'rest') {
+    $('left-num').textContent = 'OFF';
+    $('left-unit').textContent = '오늘은 쉬는 날';
+    $('hero-sub').textContent = `근육은 쉬는 동안 자랍니다. 다음 운동은 ${dayLabel(nextWork)}입니다. 그래도 하고 싶으면 아래에서 하면 기록됩니다.`;
   } else {
     $('left-num').textContent = left;
     $('left-unit').textContent = done ? '개 남음' : '개 하면 오늘 끝';
@@ -323,7 +350,7 @@ function renderToday(celebrate) {
     const s = dayStatus(state, k);
     const [y, m, dd] = k.split('-').map(Number);
     const wd = '일월화수목금토'[new Date(y, m - 1, dd).getDay()];
-    chain.insertAdjacentHTML('beforeend', `<div><i class="${s !== 'none' ? s : ''} ${i === 0 ? 'today' : ''}" aria-label="${m}월 ${dd}일 ${({ full: '완료', partial: '일부', none: '안 함' })[s]}"></i><span>${i === 0 ? '오늘' : wd}</span></div>`);
+    chain.insertAdjacentHTML('beforeend', `<div><i class="${s !== 'none' ? s : ''} ${i === 0 ? 'today' : ''}" aria-label="${m}월 ${dd}일 ${({ full: '완료', partial: '일부', none: '안 함', rest: '쉬는 날' })[s]}"></i><span>${i === 0 ? '오늘' : wd}</span></div>`);
   }
   const sk = streak(state, todayKey);
   $('streak-text').textContent = sk ? `${sk}일 연속 완료 중` : '오늘부터 연속 기록 시작';
@@ -333,7 +360,7 @@ function renderToday(celebrate) {
   const list = $('ex-list');
   list.innerHTML = '';
   let nextMarked = false;
-  EXERCISES.forEach(ex => {
+  exs.forEach(ex => {
     const target = targetFor(state, ex.id, todayKey);
     const sets = rec[ex.id] || [];
     const row = document.createElement('div');
@@ -444,7 +471,7 @@ renderVoice();
 
 function nextSet() {
   const rec = state.days[todayKey] || {};
-  for (const ex of EXERCISES) {
+  for (const ex of activeExercises(todayKey)) {
     const n = (rec[ex.id] || []).length;
     if (n < SETS) return { name: ex.name, set: n + 1, reps: targetFor(state, ex.id, todayKey) };
   }
@@ -558,9 +585,20 @@ function renderCal() {
   for (let d = 1; d <= last; d++) {
     const k = localDateKey(new Date(y, m, d));
     const s = dayStatus(state, k);
-    g.insertAdjacentHTML('beforeend', `<div class="day ${s !== 'none' ? s : ''} ${k === today ? 'today' : ''}" aria-label="${m + 1}월 ${d}일 ${({ full: '모두 완료', partial: '일부', none: '안 함' })[s]}">${d}</div>`);
+    g.insertAdjacentHTML('beforeend', `<div class="day ${s !== 'none' ? s : ''} ${k === today ? 'today' : ''}" aria-label="${m + 1}월 ${d}일 ${({ full: '모두 완료', partial: '일부', none: '안 함', rest: '쉬는 날' })[s]}">${d}</div>`);
   }
+  const pd = planDay(state, today);
+  const rest = nextRestDay(state, isRestDay(state, today) ? addDays(today, -1) : today);
+  $('plan-text').textContent = `${PLAN_ON}일 운동하고 ${PLAN_OFF}일 쉽니다. ` +
+    (pd === 0 ? `${dayLabel(state.plan.starts[0])}부터 시작합니다. ` : isRestDay(state, today) ? '오늘은 쉬는 날입니다. ' : `오늘은 운동 ${pd}일차, `) +
+    (isRestDay(state, today) ? '' : `다음 쉬는 날은 ${dayLabel(rest)}입니다. `) +
+    '며칠 빠져서 순서가 어긋나면 아래 버튼으로 오늘을 1일차로 맞추세요. 지난 기록은 그대로입니다.';
 }
+$('plan-reset').onclick = () => {
+  const today = localDateKey(new Date());
+  if (!confirm('오늘부터 3일 운동, 다음 날 하루 쉬는 순서로 다시 맞출까요?')) return;
+  restartPlan(state, today); save(); renderAll();
+};
 $('prev').onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); renderCal(); };
 $('next').onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); renderCal(); };
 
